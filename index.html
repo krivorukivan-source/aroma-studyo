@@ -505,14 +505,50 @@ function aplicarLocal(b, op) {
   }
 }
 
+/* ---------- costo PEPS (primero que entra, primero que sale) ----------
+   Cada venta toma el costo de las unidades más antiguas que quedan en stock: primero el stock inicial,
+   después cada compra en orden de fecha. Si se vende más de lo comprado, el excedente va al último costo.
+   Es la misma regla que usa la planilla (Ventas → Costo unitario y Productos → Costo actual PEPS). */
+function costoCapas(p, desde, cant) {
+  let cub = 0, val = 0;
+  for (const c of p.capas) { const ov = Math.max(0, Math.min(c.a + c.q, desde + cant) - Math.max(c.a, desde)); cub += ov; val += ov * c.cu; }
+  return val + Math.max(0, cant - cub) * p.ultimoCosto;
+}
+function costearPEPS(D, bajasNeg) {
+  const porProd = {};
+  D.ventas.forEach((v, i) => { if (D.prod[v.codigo]) (porProd[v.codigo] = porProd[v.codigo] || []).push({ v, o: v._r || 1e9 + i }); });
+  Object.entries(porProd).forEach(([cod, lista]) => {
+    const p = D.prod[cod], bn = bajasNeg[cod] || [];
+    lista.forEach(({ v, o }) => {
+      if (!(v.cant > 0)) { v.costo = 0; v.ganancia = v.total; return; }
+      const previas = lista.reduce((a, w) => a + (w.v !== v && w.v.cant > 0 && (w.v.fecha < v.fecha || (w.v.fecha === v.fecha && w.o < o)) ? w.v.cant : 0), 0)
+        + bn.reduce((a, x) => a + (x.f < v.fecha ? x.q : 0), 0);
+      v.costo = costoCapas(p, previas, v.cant); v.costoUnit = v.costo / v.cant; v.ganancia = v.total - v.costo;
+    });
+  });
+  // Costo actual de cada producto = costo PEPS de las unidades que quedan en stock.
+  D.productos.forEach(p => {
+    const consumido = p.salidas + (bajasNeg[p.codigo] || []).reduce((a, x) => a + x.q, 0);
+    const resto = p.totalCapas - consumido;
+    p.costo = resto > 0 ? p.capas.reduce((a, c) => a + Math.max(0, c.a + c.q - Math.max(c.a, consumido)) * c.cu, 0) / resto : p.ultimoCosto;
+  });
+}
+
 /* ---------- cálculos (mismas reglas que la planilla) ---------- */
 function derivar(b) {
   const D = { raw: b, config: b.config || { listas: {}, parametros: {} } };
-  const comp = {}; // por código: cant, total
-  (b.compras || []).forEach(c => {
+  const comp = {}; // por código: cant, total y lotes de compra (para el costo PEPS)
+  (b.compras || []).forEach((c, i) => {
     const k = trim(c['Código producto']); if (!k) return;
     const q = num(c['Cantidad']), cu = num(c['Costo unitario (Gs.)']);
-    comp[k] = comp[k] || { q: 0, t: 0 }; comp[k].q += q; comp[k].t += q * cu;
+    comp[k] = comp[k] || { q: 0, t: 0, lotes: [] }; comp[k].q += q; comp[k].t += q * cu;
+    if (q > 0) comp[k].lotes.push({ f: trim(c['Fecha']), o: c._r || 1e9 + i, q, cu });
+  });
+  // Salidas que consumen stock antes de cada venta: bajas y ajustes negativos (por fecha).
+  const bajasNeg = {};
+  (b.bajas || []).forEach(x => {
+    const k = trim(x['Código producto']); if (!k || trim(x['Tipo de baja / ajuste']) === 'Ajuste inventario (+)') return;
+    (bajasNeg[k] = bajasNeg[k] || []).push({ f: trim(x['Fecha']), q: num(x['Cantidad (siempre positiva)']) });
   });
   const bajasPor = {};
   (b.bajas || []).forEach(x => {
@@ -523,11 +559,15 @@ function derivar(b) {
   D.productos = (b.productos || []).map(p => {
     const codigo = trim(p['Código']);
     const c = comp[codigo];
-    const costoRef = num(p['Costo de referencia (Gs.)']);
+    const costoRef = num(p['Costo de referencia (Gs.)']), inicial = num(p['Stock inicial']);
+    // Capas PEPS: primero el stock inicial (a costo de referencia), después cada compra por fecha.
+    const lotes = (c ? c.lotes.slice() : []).sort((x, y) => x.f.localeCompare(y.f) || x.o - y.o);
+    let acu = inicial; const capas = [{ a: 0, q: inicial, cu: costoRef }];
+    lotes.forEach(l => { capas.push({ a: acu, q: l.q, cu: l.cu }); acu += l.q; });
     return {
       _r: p._r, raw: p, codigo, linea: trim(p['Producto']), aroma: trim(p['Aroma / variante']), categoria: trim(p['Categoría']),
       presentacion: trim(p['Presentación']), proveedor: trim(p['Proveedor principal']), costoRef,
-      costo: c && c.q ? c.t / c.q : costoRef, precio: num(p['Precio de venta (Gs.)']), inicial: num(p['Stock inicial']),
+      costo: costoRef, capas, totalCapas: acu, ultimoCosto: lotes.length ? lotes[lotes.length - 1].cu : costoRef, precio: num(p['Precio de venta (Gs.)']), inicial: num(p['Stock inicial']),
       entradas: c ? c.q : 0, bajas: bajasPor[codigo] || 0, salidas: 0, min: p['Stock mínimo'] === '' || p['Stock mínimo'] == null ? null : num(p['Stock mínimo']),
       ideal: p['Stock ideal'] === '' || p['Stock ideal'] == null ? null : num(p['Stock ideal']),
       barras: trim(p['Código de barras']).split(/[,\s]+/).filter(Boolean),
@@ -541,7 +581,7 @@ function derivar(b) {
     const lista = p ? p.precio : num(v['Precio de lista (Gs.)']);
     const cobrado = v['Precio cobrado (opcional)'] === '' || v['Precio cobrado (opcional)'] == null ? null : num(v['Precio cobrado (opcional)']);
     const total = cant * (cobrado == null ? lista : cobrado) * (1 - num(v['Descuento %']));
-    const costo = cant * (p ? p.costo : num(v['Costo unitario (Gs.)']));
+    const costo = cant * (p ? 0 : num(v['Costo unitario (Gs.)'])); // con producto: se calcula abajo por PEPS
     const vend = trim(v['Vendedor']);
     return {
       _r: v._r, _op: v._op, raw: v, fecha: trim(v['Fecha']), nro: trim(v['Nº de venta']), cliente: trim(v['Cliente']) || 'Varios', vendedor: vend,
@@ -552,6 +592,7 @@ function derivar(b) {
     };
   });
   D.ventas.forEach(v => { if (D.prod[v.codigo]) D.prod[v.codigo].salidas += v.cant; });
+  costearPEPS(D, bajasNeg);
   const hace30 = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
   const hace60 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
   D.productos.forEach(p => {
@@ -1420,7 +1461,7 @@ function fichaProducto(codigo, ctx = {}) {
       <div class="kpi"><span>Stock</span><b>${fmt(p.stock)}</b><small class="${p.estado === 'OK' ? 'up' : 'down'}">${p.estado === 'OK' ? 'OK' : p.estado === 'PEDIR' ? 'Reponer ' + fmt(p.pedir) : 'Agotado'}</small></div>
       <div class="kpi"><span>Precio</span><b>${fmt(p.precio)}</b><small class="muted">margen ${pct(margen)}</small></div>
       <div class="kpi"><span>Vendidas 30 días</span><b>${fmt(p.v30)}</b><small class="muted">${cobertura == null ? 'sin ventas' : 'alcanza ' + cobertura + ' días'}</small></div>
-      <div class="kpi"><span>Costo promedio</span><b>${fmt(p.costo)}</b><small class="muted">mín. ${p.min ?? '–'} · ideal ${p.ideal ?? '–'}</small></div>
+      <div class="kpi"><span>Costo actual (PEPS)</span><b>${fmt(Math.round(p.costo))}</b><small class="muted">última compra ${fmt(p.ultimoCosto)}</small></div>
     </div>
     <table class="t" style="margin-top:14px"><tr><td>Stock inicial</td><td>${fmt(p.inicial)}</td></tr><tr><td>Entradas por compras</td><td>+${fmt(p.entradas)}</td></tr>
       <tr><td>Vendidas</td><td>−${fmt(p.salidas)}</td></tr><tr><td>Bajas y ajustes</td><td>${p.bajas >= 0 ? '+' : ''}${fmt(p.bajas)}</td></tr>
@@ -1509,7 +1550,7 @@ function fichaTicket(clave) {
 }
 function formCompra(codigo) {
   const D = datos();
-  const lineas = [{ codigo: codigo || '', cant: '', cu: codigo ? D.prod[codigo].costoRef : '' }];
+  const lineas = [{ codigo: codigo || '', cant: '', cu: codigo ? D.prod[codigo].ultimoCosto : '' }];
   let cab = { fecha: hoy(), proveedor: codigo ? D.prod[codigo].proveedor : '', factura: '', medio: 'Efectivo', estado: 'Pagado' };
   hoja({ titulo: 'Registrar compra', cuerpo: () => `
     <div class="grid2"><div class="field"><label>Fecha</label><input type="date" id="cF" value="${cab.fecha}"></div>
@@ -1533,7 +1574,7 @@ function formCompra(codigo) {
         $('#cAdd', h).onclick = () => { leer(); lineas.push({ codigo: '', cant: '', cu: '' }); repintar(); };
         h.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { leer(); const i = +b.dataset.pick;
           elegirProducto('Producto comprado', D.productos, p => {
-            lineas[i].codigo = p.codigo; if (!lineas[i].cu) lineas[i].cu = p.costoRef; if (!cab.proveedor && p.proveedor) cab.proveedor = p.proveedor; repintarSin(); }); });
+            lineas[i].codigo = p.codigo; if (!lineas[i].cu) lineas[i].cu = p.ultimoCosto; if (!cab.proveedor && p.proveedor) cab.proveedor = p.proveedor; repintarSin(); }); });
       };
       const repintarSin = () => { $('.bd', h).innerHTML = this.cuerpo(); enlazar(); };
       this.cuerpo = this.cuerpo.bind(this); enlazar();
