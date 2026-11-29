@@ -279,6 +279,10 @@ table.t td:last-child{text-align:right;font-weight:700}
 table.t tr.tot td{font-weight:800;border-bottom:0;font-size:15px}
 .subtabs{display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px;margin:12px 0}
 .subtabs button{flex:1;min-height:42px;border-radius:10px;font-weight:700;font-size:14px;color:var(--ink-2);padding:0 4px;min-width:0}
+.diahd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:16px 4px 6px}
+.diahd h3{margin:0}
+.diatot{white-space:nowrap;text-align:right}
+.diatot b{font-size:15px;color:var(--ink)}
 .epbtn{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;flex:none;border:1px solid var(--line-2);background:var(--card);color:var(--ink-2);margin-left:6px}
 .epbtn svg{width:18px;height:18px}
 .epbtn:active{background:var(--saffron-soft)}
@@ -1524,11 +1528,12 @@ function vMov() {
   $('#main').innerHTML = `<div class="subtabs" id="mt">${[['ventas','Ventas'],['compras','Compras'],['altas','Altas'],['gastos','Gastos'],['bajas','Bajas']].map(([k, t]) => `<button data-s="${k}" aria-pressed="${sub === k}">${t}</button>`).join('')}</div><div id="ml"></div>`;
   $('#mt').onclick = e => { const b = e.target.closest('[data-s]'); if (b) ir('mov', b.dataset.s); };
   const ml = $('#ml');
-  const porFecha = (arr, fila) => { const g = {}; arr.forEach(x => (g[x.fecha] = g[x.fecha] || []).push(x));
-    return Object.keys(g).sort().reverse().slice(0, 60).map(f => `<h3 class="muted small" style="margin:16px 4px 6px">${f === hoy() ? 'Hoy' : fechaLarga(f)}</h3><div class="list">${g[f].map(fila).join('')}</div>`).join('') || `<div class="empty">Todavía no hay registros.</div>`; };
+  // suma (opcional): total del día que se muestra a la derecha del título de cada fecha.
+  const porFecha = (arr, fila, suma) => { const g = {}; arr.forEach(x => (g[x.fecha] = g[x.fecha] || []).push(x));
+    return Object.keys(g).sort().reverse().slice(0, 60).map(f => `<div class="diahd"><h3 class="muted small">${f === hoy() ? 'Hoy' : fechaLarga(f)}</h3>${suma ? `<span class="diatot"><span class="tiny muted">${g[f].length} ${g[f].length === 1 ? 'venta' : 'ventas'} · total</span> <b>${gs(g[f].reduce((a, x) => a + suma(x), 0))}</b></span>` : ''}</div><div class="list">${g[f].map(fila).join('')}</div>`).join('') || `<div class="empty">Todavía no hay registros.</div>`; };
   if (sub === 'ventas') {
     ml.innerHTML = porFecha(D.tickets, t => `<button class="li" data-k="${esc(t.clave)}"><div class="nm"><b>${t.lineas.map(l => esc((l.aroma || l.linea) + (l.cant > 1 ? ' ×' + l.cant : ''))).join(', ')}</b>
-      <span>${[t.nro ? 'N.º ' + t.nro : '', t.vendedor, t.feria, t.medio].filter(Boolean).map(esc).join(' · ')}${t.pendiente ? ' · <b style="display:inline;color:var(--honey)">por subir</b>' : ''}</span></div><div class="rt"><b>${fmt(t.total)}</b></div></button>`);
+      <span>${[t.nro ? 'N.º ' + t.nro : '', t.vendedor, t.feria, t.medio].filter(Boolean).map(esc).join(' · ')}${t.pendiente ? ' · <b style="display:inline;color:var(--honey)">por subir</b>' : ''}</span></div><div class="rt"><b>${fmt(t.total)}</b></div></button>`, t => t.total);
     ml.onclick = e => { const b = e.target.closest('[data-k]'); if (b) fichaTicket(b.dataset.k); };
     fab(() => ir('vender'), IC.vender, 'Nueva venta');
   } else if (sub === 'compras' || sub === 'altas') {
