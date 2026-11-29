@@ -830,11 +830,19 @@ function pintarTiles() {
     <button class="tile ${p.stock <= 0 ? 'agotado' : ''}" data-c="${esc(p.codigo)}" style="--sw:${colorAroma(p)}">
       ${enCarrito[p.codigo] ? `<span class="qty">${enCarrito[p.codigo]}</span>` : ''}
       <span class="ar">${esc(p.aroma || p.linea)}</span>
-      <span class="ln">${esc(p.aroma ? p.linea : p.presentacion)}</span>
+      <span class="ln">${esc(p.aroma ? descProd(p) : p.presentacion)}</span>
       <span class="ft"><span class="pr">${fmt(p.precio)}</span><span class="st">${p.stock <= 0 ? 'Agotado' : 'Quedan ' + fmt(p.stock)}</span></span>
     </button>`).join('') : `<div class="empty" style="grid-column:1/-1">No hay productos que coincidan con “${esc(S.filtro.q)}”.<br>Probá con otra palabra o escaneá el código.</div>`;
 }
-function nombreProd(p) { return (p.aroma ? p.aroma + ' · ' : '') + p.linea; }
+// Presentación corta para mostrar junto al producto: "Botella 200ml" → "200 ml", "Caja 8 Varillas" → "8 varillas".
+function presCorta(p) {
+  const t = trim(p.presentacion); if (!t || /^unidad$/i.test(t)) return '';
+  const ml = t.match(/(\d+(?:[.,]\d+)?)\s*ml/i); if (ml) return ml[1] + '\u00a0ml';
+  const v = t.match(/(\d+)\s*varillas?/i); if (v) return v[1] + '\u00a0varillas';
+  return t.replace(/^(caja|botella|frasco|paquete)\s+/i, '').toLowerCase();
+}
+function descProd(p) { const pr = presCorta(p); return p.linea + (pr ? ' ' + pr : ''); }
+function nombreProd(p) { return (p.aroma ? p.aroma + ' · ' : '') + descProd(p); }
 function disponible(codigo) {
   const p = datos().prod[codigo]; if (!p) return 0;
   const l = S.carrito.find(x => x.codigo === codigo);
@@ -913,7 +921,7 @@ function htmlCarrito(enHoja) {
   return `
     <div id="lineas">${S.carrito.map((l, i) => { const p = D.prod[l.codigo];
       return `<div class="cl" style="--sw:${colorAroma(p)}"><span class="sw"></span>
-        <div class="nm"><b>${esc(p.aroma || p.linea)}</b><span>${esc(p.aroma ? p.linea : p.presentacion)} · ${gs(p.precio)}</span>
+        <div class="nm"><b>${esc(p.aroma || p.linea)}</b><span>${esc(p.aroma ? descProd(p) : p.presentacion)} · ${gs(p.precio)}</span>
           ${l.alternativas && l.alternativas.length ? `<div class="alts"><span class="tiny muted">¿Era otro?</span>${l.alternativas.map(a => { const q = D.prod[a]; return q ? `<button data-alt="${i}" data-c="${esc(a)}">${esc(q.aroma || q.linea)} · ${esc(q.linea)}</button>` : ''; }).join('')}</div>` : ''}
           ${p.stock - l.cant < 0 ? `<span class="badge b-agotado" style="margin-top:4px">Stock en planilla: ${fmt(p.stock)}</span>` : ''}
         </div>
@@ -1234,13 +1242,15 @@ async function leerCodigoDeFoto(file) {
 }
 function elegirProducto(titulo, lista, alElegir, alCancelar, nota) {
   let q = '';
+  // Se muestran TODOS los productos (antes la lista se cortaba en 60), ordenados por código: SAH-1, SAH-2… SAH-10.
+  lista = lista.slice().sort((a, b) => a.codigo.localeCompare(b.codigo, 'es', { numeric: true }));
   hoja({ titulo, z: 65, cuerpo: () => `${nota ? `<p class="small muted" style="margin-top:0">${nota}</p>` : ''}
       ${lista.length > 6 ? `<label class="search" style="display:block;margin-bottom:10px">${IC.buscar}<input id="epq" type="search" placeholder="Buscar" autocomplete="off"></label>` : ''}
       <div class="list" id="epl"></div>`,
     alAbrir(h) {
       const pintar = () => { const nq = norm(q).split(/\s+/).filter(Boolean);
-        $('#epl', h).innerHTML = lista.filter(p => { const t = norm(p.linea + ' ' + p.aroma + ' ' + p.codigo); return nq.every(x => t.includes(x)); }).slice(0, 60)
-          .map(p => `<button class="li" data-c="${esc(p.codigo)}"><span class="cl" style="padding:0;border:0;--sw:${colorAroma(p)}"><span class="sw" style="height:34px"></span></span><div class="nm"><b>${esc(p.aroma || p.linea)}</b><span>${esc(p.linea)} · ${esc(p.codigo)}</span></div><div class="rt small">${fmt(p.stock)} u.</div></button>`).join(''); };
+        $('#epl', h).innerHTML = lista.filter(p => { const t = norm(p.linea + ' ' + p.aroma + ' ' + p.codigo); return nq.every(x => t.includes(x)); })
+          .map(p => `<button class="li" data-c="${esc(p.codigo)}"><span class="cl" style="padding:0;border:0;--sw:${colorAroma(p)}"><span class="sw" style="height:34px"></span></span><div class="nm"><b>${esc(p.aroma || p.linea)}</b><span>${esc(descProd(p))} · ${esc(p.codigo)}</span></div><div class="rt small">${fmt(p.stock)} u.</div></button>`).join(''); };
       pintar(); const i = $('#epq', h); if (i) i.oninput = () => { q = i.value; pintar(); };
       $('#epl', h).onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; cerrarHoja(true); alElegir(datos().prod[b.dataset.c]); };
     }, alCerrar: alCancelar });
@@ -1405,7 +1415,7 @@ function vStock() {
     if (f.estado !== 'todos') l = l.slice().sort((a, b) => orden[a.estado] - orden[b.estado]);
     $('#sList').innerHTML = l.map(p => `<button class="li" data-c="${esc(p.codigo)}">
       <span class="cl" style="padding:0;border:0;--sw:${colorAroma(p)}"><span class="sw" style="height:38px"></span></span>
-      <div class="nm"><b>${esc(p.aroma || p.linea)}</b><span>${esc(p.linea)} · ${esc(p.codigo)} · ${gs(p.precio)}</span></div>
+      <div class="nm"><b>${esc(p.aroma || p.linea)}</b><span>${esc(descProd(p))} · ${esc(p.codigo)} · ${gs(p.precio)}</span></div>
       <div class="rt"><b class="stocknum">${fmt(p.stock)}</b><span class="badge ${p.estado === 'OK' ? 'b-ok' : p.estado === 'PEDIR' ? 'b-pedir' : 'b-agotado'}">${p.estado === 'OK' ? 'OK' : p.estado === 'PEDIR' ? 'Reponer' : 'Agotado'}</span></div></button>`).join('')
       || `<div class="empty">Nada por acá.</div>`;
   };
@@ -1487,11 +1497,11 @@ function armarPedido() {
   hoja({ titulo: 'Pedido sugerido', cuerpo: () => Object.entries(grupos).map(([prov, ps]) => {
       const pr = D.proveedores.find(x => x.nombre === prov);
       const total = ps.reduce((a, p) => a + p.pedir * p.costo, 0);
-      const texto = `Hola${pr && pr.contacto ? ' ' + pr.contacto : ''}! Te paso un pedido:\n` + ps.map(p => `• ${p.pedir} × ${p.linea} ${p.aroma}`.replace(/\s+/g, ' ')).join('\n') + '\nGracias!';
+      const texto = `Hola${pr && pr.contacto ? ' ' + pr.contacto : ''}! Te paso un pedido:\n` + ps.map(p => `• ${p.pedir} × ${descProd(p)} ${p.aroma}`.replace(/\s+/g, ' ')).join('\n') + '\nGracias!';
       const tel = pr && pr.tel ? String(pr.tel).replace(/\D/g, '') : '';
       const wa = tel ? 'https://wa.me/' + (tel.startsWith('595') ? tel : '595' + tel.replace(/^0/, '')) + '?text=' + encodeURIComponent(texto) : '';
       return `<div class="card" style="margin-bottom:12px"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(prov)}</h3><span class="small muted">≈ ${gs(total)}</span></div>
-        <table class="t" style="margin:8px 0">${ps.map(p => `<tr><td>${esc(p.aroma || p.linea)} <span class="muted small">${esc(p.linea)} · hay ${fmt(p.stock)}</span></td><td>${fmt(p.pedir)}</td></tr>`).join('')}</table>
+        <table class="t" style="margin:8px 0">${ps.map(p => `<tr><td>${esc(p.aroma || p.linea)} <span class="muted small">${esc(descProd(p))} · hay ${fmt(p.stock)}</span></td><td>${fmt(p.pedir)}</td></tr>`).join('')}</table>
         <div class="row">${wa ? `<a class="btn primary" style="flex:1;text-decoration:none" href="${wa}" target="_blank" rel="noopener">${IC.wa} Enviar por WhatsApp</a>` : ''}
         <button class="btn soft" style="flex:1" data-copiar="${esc(texto)}">Copiar texto</button></div></div>`; }).join(''),
     alAbrir(h) { $('.bd', h).onclick = e => { const b = e.target.closest('[data-copiar]'); if (!b) return; navigator.clipboard && navigator.clipboard.writeText(b.dataset.copiar).then(() => toast('Pedido copiado')); }; } });
@@ -1534,7 +1544,7 @@ function fichaTicket(clave) {
   const D = datos(); const t = D.tickets.find(x => x.clave === clave); if (!t) return;
   hoja({ titulo: t.nro ? 'Venta n.º ' + t.nro : 'Venta', cuerpo: () => `
     <div class="muted small" style="margin-top:-6px">${fechaLarga(t.fecha)} · ${esc(t.vendedor)}${t.feria ? ' · ' + esc(t.feria) : ''} · ${esc(t.medio)} · ${esc(t.cliente)}</div>
-    <table class="t" style="margin-top:10px">${t.lineas.map(l => `<tr><td>${esc(l.aroma || l.linea)} <span class="muted small">${esc(l.linea)} × ${fmt(l.cant)}</span></td><td>${fmt(l.total)}</td></tr>`).join('')}
+    <table class="t" style="margin-top:10px">${t.lineas.map(l => `<tr><td>${esc(l.aroma || l.linea)} <span class="muted small">${esc(datos().prod[l.codigo] ? descProd(datos().prod[l.codigo]) : l.linea)} × ${fmt(l.cant)}</span></td><td>${fmt(l.total)}</td></tr>`).join('')}
     ${trim(t.lineas[0].raw['Observaciones']).match(/Descuento|Adicional/) ? `<tr><td class="muted" colspan="2">${esc(trim(t.lineas[0].raw['Observaciones']))}</td></tr>`
       : t.lineas.some(l => num(l.raw['Descuento %'])) ? `<tr><td class="muted">Incluye descuento</td><td>${pct(num(t.lineas[0].raw['Descuento %']))}</td></tr>` : ''}
     <tr class="tot"><td>Total</td><td>${gs(t.total)}</td></tr></table>
@@ -1557,7 +1567,7 @@ function formCompra(codigo) {
       <div class="field"><label>Nº factura / remito</label><input id="cN" value="${esc(cab.factura)}"></div></div>
     <div class="field"><label>Proveedor</label><select id="cP"><option value="">Elegí…</option>${D.proveedores.map(p => `<option ${p.nombre === cab.proveedor ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}</select></div>
     <div id="cL">${lineas.map((l, i) => { const p = D.prod[l.codigo]; return `<div class="card" style="margin-bottom:8px;padding:10px">
-      <button class="btn soft block" data-pick="${i}" style="justify-content:space-between">${p ? esc((p.aroma || '') + ' · ' + p.linea) : 'Elegir producto'} ${IC.chev}</button>
+      <button class="btn soft block" data-pick="${i}" style="justify-content:space-between">${p ? esc(nombreProd(p)) : 'Elegir producto'} ${IC.chev}</button>
       <div class="grid2" style="margin-top:8px"><div class="field" style="margin:0"><label>Cantidad</label><input inputmode="numeric" data-q="${i}" value="${l.cant}"></div>
       <div class="field" style="margin:0"><label>Costo unitario</label><input inputmode="numeric" data-cu="${i}" value="${l.cu}"></div></div></div>`; }).join('')}</div>
     <button class="btn ghost block" id="cAdd">${IC.plus} Otro producto</button>
@@ -1589,7 +1599,7 @@ function formCompra(codigo) {
 function formBaja(codigo) {
   const D = datos(); let sel = codigo || '';
   hoja({ titulo: 'Baja o ajuste de stock', cuerpo: () => { const p = D.prod[sel]; return `
-    <button class="btn soft block" id="bP" style="justify-content:space-between;margin-bottom:12px">${p ? esc((p.aroma || '') + ' · ' + p.linea + ' (hay ' + fmt(p.stock) + ')') : 'Elegir producto'} ${IC.chev}</button>
+    <button class="btn soft block" id="bP" style="justify-content:space-between;margin-bottom:12px">${p ? esc(nombreProd(p) + ' (hay ' + fmt(p.stock) + ')') : 'Elegir producto'} ${IC.chev}</button>
     <div class="field"><label>Tipo</label><div class="seg" style="grid-auto-flow:row;grid-template-columns:1fr 1fr" id="bT">${D.listas['Tipos de baja / ajuste'].map((t, i) => `<button data-t="${esc(t)}" aria-pressed="${i === 0}">${esc(t)}</button>`).join('')}</div></div>
     <div class="grid2"><div class="field"><label>Cantidad</label><input id="bQ" inputmode="numeric" value="1"></div><div class="field"><label>Fecha</label><input id="bF" type="date" value="${hoy()}"></div></div>
     <div class="field"><label>Motivo / responsable</label><input id="bM"></div>`; },
@@ -1734,7 +1744,7 @@ function editar(hojaK, item, activarAlGuardar) {
           <input data-np="nombre" type="text" placeholder="Nombre del proveedor" style="margin-bottom:8px">
           <input data-np="tel" type="tel" placeholder="Teléfono / WhatsApp (opcional)">
           <p class="tiny muted" style="margin:6px 0 0">Se guarda en Proveedores junto con este registro. Los demás datos los completás después en Más → Proveedores.</p></div>`;
-      else if (tipo === 'prod') input = `<select id="${id}" data-k="${esc(k)}"><option value=""></option>${D.productos.map(p => `<option value="${esc(p.codigo)}" ${p.codigo === String(v) ? 'selected' : ''}>${esc(p.codigo + ' · ' + p.linea + ' ' + p.aroma)}</option>`).join('')}</select>`;
+      else if (tipo === 'prod') input = `<select id="${id}" data-k="${esc(k)}"><option value=""></option>${D.productos.map(p => `<option value="${esc(p.codigo)}" ${p.codigo === String(v) ? 'selected' : ''}>${esc(p.codigo + ' · ' + descProd(p) + ' ' + p.aroma)}</option>`).join('')}</select>`;
       else input = `<input id="${id}" data-k="${esc(k)}" data-t="${tipo}" type="${tipo === 'date' ? 'date' : tipo === 'email' ? 'email' : tipo === 'tel' ? 'tel' : 'text'}" ${['num', 'pct'].includes(tipo) ? 'inputmode="decimal"' : ''} value="${esc(v)}" placeholder="${esc(ph || (tipo === 'pct' ? 'Ej. 10' : ''))}">`;
       return `<div class="field"><label for="${id}">${esc(k.replace(' (Gs.)', ' (Gs.)'))}${tipo === 'pct' ? ' (%)' : ''}</label>${input}</div>`; }).join('')
       + (hojaK === 'ferias' ? `<label class="row small" style="gap:10px;margin:4px 0 0"><input type="checkbox" id="fGasto" checked style="width:22px;height:22px"> ${!nuevo && gastoDeFeria(raw['Nombre']) ? 'Actualizar también el gasto del stand' : 'Registrar también el costo del stand como gasto'}</label>
