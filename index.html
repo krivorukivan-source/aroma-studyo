@@ -278,7 +278,14 @@ table.t td{padding:7px 0;border-bottom:1px solid var(--line)}
 table.t td:last-child{text-align:right;font-weight:700}
 table.t tr.tot td{font-weight:800;border-bottom:0;font-size:15px}
 .subtabs{display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px;margin:12px 0}
-.subtabs button{flex:1;min-height:42px;border-radius:10px;font-weight:700;font-size:14px;color:var(--ink-2)}
+.subtabs button{flex:1;min-height:42px;border-radius:10px;font-weight:700;font-size:14px;color:var(--ink-2);padding:0 4px;min-width:0}
+.epbtn{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;flex:none;border:1px solid var(--line-2);background:var(--card);color:var(--ink-2);margin-left:6px}
+.epbtn svg{width:18px;height:18px}
+.epbtn:active{background:var(--saffron-soft)}
+.altalinea{border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:10px;background:var(--card)}
+.altalinea .hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.altalinea .field{margin-bottom:8px}
+.codsug{font-size:12px;color:var(--ink-3);margin-top:3px}
 .subtabs button[aria-pressed="true"]{background:var(--plum);color:var(--plum-ink)}
 .fab{position:fixed;right:16px;bottom:calc(var(--nav-h) + var(--safe-b) + 16px);z-index:24;width:60px;height:60px;border-radius:20px;background:var(--saffron);
   display:grid;place-items:center;box-shadow:0 12px 26px -10px rgba(185,116,26,.8)}
@@ -629,6 +636,7 @@ function derivar(b) {
     'Tipos de baja / ajuste': ['Rotura / daño','Muestra / degustación','Regalo / promoción','Ajuste inventario (+)','Ajuste inventario (-)'],
     'Estado de pago (compras)': ['Pagado','Pendiente'], 'Estado de cobro (ventas)': ['Cobrado','Pendiente'], 'Tipo de gasto': ['Fijo','Variable'],
   }, Object.fromEntries(Object.entries(D.config.listas || {}).filter(([, v]) => v && v.length)));
+  D.listas['Categorías de productos'] = [...new Set([...D.listas['Categorías de productos'], ...D.productos.map(p => p.categoria).filter(Boolean)])];
   return D;
 }
 
@@ -1511,9 +1519,9 @@ function armarPedido() {
    MOVIMIENTOS
    ===================================================================== */
 function vMov() {
-  const D = datos(); const sub = ['ventas', 'compras', 'gastos', 'bajas'].includes(S.sub) ? S.sub : 'ventas'; S.sub = sub;
-  topbar('Movimientos', 'Ventas, compras, gastos y bajas');
-  $('#main').innerHTML = `<div class="subtabs" id="mt">${[['ventas','Ventas'],['compras','Compras'],['gastos','Gastos'],['bajas','Bajas']].map(([k, t]) => `<button data-s="${k}" aria-pressed="${sub === k}">${t}</button>`).join('')}</div><div id="ml"></div>`;
+  const D = datos(); const sub = ['ventas', 'compras', 'altas', 'gastos', 'bajas'].includes(S.sub) ? S.sub : 'ventas'; S.sub = sub;
+  topbar('Movimientos', 'Ventas, compras, altas, gastos y bajas');
+  $('#main').innerHTML = `<div class="subtabs" id="mt">${[['ventas','Ventas'],['compras','Compras'],['altas','Altas'],['gastos','Gastos'],['bajas','Bajas']].map(([k, t]) => `<button data-s="${k}" aria-pressed="${sub === k}">${t}</button>`).join('')}</div><div id="ml"></div>`;
   $('#mt').onclick = e => { const b = e.target.closest('[data-s]'); if (b) ir('mov', b.dataset.s); };
   const ml = $('#ml');
   const porFecha = (arr, fila) => { const g = {}; arr.forEach(x => (g[x.fecha] = g[x.fecha] || []).push(x));
@@ -1523,10 +1531,19 @@ function vMov() {
       <span>${[t.nro ? 'N.º ' + t.nro : '', t.vendedor, t.feria, t.medio].filter(Boolean).map(esc).join(' · ')}${t.pendiente ? ' · <b style="display:inline;color:var(--honey)">por subir</b>' : ''}</span></div><div class="rt"><b>${fmt(t.total)}</b></div></button>`);
     ml.onclick = e => { const b = e.target.closest('[data-k]'); if (b) fichaTicket(b.dataset.k); };
     fab(() => ir('vender'), IC.vender, 'Nueva venta');
-  } else if (sub === 'compras') {
-    ml.innerHTML = porFecha(D.compras, c => `<button class="li" data-r="${c._r}"><div class="nm"><b>${esc(c.aroma || c.linea)} ×${fmt(c.cant)}</b><span>${esc(c.linea)} · ${esc(c.proveedor)}${c.estado === 'Pendiente' ? ' · <b style="display:inline;color:var(--honey)">a pagar</b>' : ''}</span></div><div class="rt"><b>${fmt(c.total)}</b><span class="tiny muted">${fmt(c.cu)} c/u</span></div></button>`);
-    ml.onclick = e => { const b = e.target.closest('[data-r]'); if (b && b.dataset.r !== 'null') editar('compras', D.compras.find(x => String(x._r) === b.dataset.r)); };
-    fab(() => formCompra());
+  } else if (sub === 'compras' || sub === 'altas') {
+    const esAlta = c => /^alta/i.test(trim(c.raw && c.raw['Observaciones']));
+    const lista = sub === 'altas' ? D.compras.filter(esAlta) : D.compras;
+    ml.innerHTML = (sub === 'altas' ? `<p class="small muted" style="margin:4px 4px 0">Productos nuevos dados de alta desde la app, con su primera compra. Tocá ✎ para corregir los datos del producto.</p>` : '') +
+      porFecha(lista, c => { const p = D.prod[c.codigo]; return `<div class="li" style="padding-right:8px"><button class="nm" data-r="${c._r}" style="flex:1;text-align:left;background:none;border:0;padding:0;font:inherit;color:inherit;min-width:0">
+        <b>${esc(c.aroma || c.linea)} ×${fmt(c.cant)}${sub === 'compras' && esAlta(c) ? ' <span class="tiny" style="display:inline;color:var(--sage);font-weight:700">ALTA</span>' : ''}</b>
+        <span>${esc(p ? descProd(p) : c.linea)} · ${esc(c.proveedor)}${c.estado === 'Pendiente' ? ' · <b style="display:inline;color:var(--honey)">a pagar</b>' : ''}</span></button>
+        <div class="rt"><b>${fmt(c.total)}</b><span class="tiny muted">${fmt(c.cu)} c/u</span></div>
+        ${p ? `<button class="epbtn" data-ep="${esc(c.codigo)}" aria-label="Editar datos del producto">${IC.edit}</button>` : ''}</div>`; });
+    ml.onclick = e => {
+      const ep = e.target.closest('[data-ep]'); if (ep) return editar('productos', D.prod[ep.dataset.ep]);
+      const b = e.target.closest('[data-r]'); if (b && b.dataset.r !== 'null') editar('compras', D.compras.find(x => String(x._r) === b.dataset.r)); };
+    fab(sub === 'altas' ? () => formAlta() : () => formCompra(), IC.plus, sub === 'altas' ? 'Nueva alta' : 'Nueva compra');
   } else if (sub === 'gastos') {
     const mes = hoy().slice(0, 7); const totMes = D.gastos.filter(g => g.fecha.startsWith(mes)).reduce((a, g) => a + g.monto, 0);
     ml.innerHTML = `<div class="card row" style="justify-content:space-between"><span class="muted">Gastos de ${MESES[+mes.slice(5) - 1]}</span><b class="num">${gs(totMes)}</b></div>` +
@@ -1594,6 +1611,115 @@ function formCompra(codigo) {
         ok.forEach(l => encolar({ tipo: 'guardar', hoja: 'compras', datos: { 'Fecha': cab.fecha, 'Nº factura / remito': cab.factura, 'Proveedor': cab.proveedor, 'Código producto': l.codigo,
           'Cantidad': num(l.cant), 'Costo unitario (Gs.)': num(l.cu), 'Medio de pago': cab.medio, 'Estado de pago': cab.estado } }));
         cerrarHoja(); toast('Compra guardada · stock actualizado'); render(); };
+    } });
+}
+/* ---------- Altas: productos nuevos + su primera compra ---------- */
+// Prefijo de código de una categoría: el más usado entre sus productos (Sahumerios → SAH).
+function prefijoDe(cat, D = datos()) {
+  const cuenta = {}; D.productos.filter(p => p.categoria === cat).forEach(p => { const m = p.codigo.match(/^([A-Za-z]+)-/); if (m) cuenta[m[1].toUpperCase()] = (cuenta[m[1].toUpperCase()] || 0) + 1; });
+  const mejor = Object.entries(cuenta).sort((a, b) => b[1] - a[1])[0];
+  return mejor ? mejor[0] : prefijoNombre(cat);
+}
+// Tipo sin productos todavía: tres primeras letras del nombre (Conos → CON, Cascadas → CAS).
+function prefijoNombre(n) { return norm(n || '').replace(/[^a-z]/g, '').slice(0, 3).toUpperCase(); }
+// Próximo código libre para un prefijo, respetando los ceros a la izquierda que ya se usan (POR-07 → POR-12).
+function siguienteCodigo(pref, usados = []) {
+  if (!pref) return '';
+  const todos = datos().productos.map(p => p.codigo).concat(usados).filter(c => c && c.toUpperCase().startsWith(pref.toUpperCase() + '-'));
+  let max = 0, ancho = 0;
+  todos.forEach(c => { const n = c.slice(pref.length + 1); if (/^\d+$/.test(n)) { max = Math.max(max, +n); if (n.length > 1 && n[0] === '0') ancho = Math.max(ancho, n.length); } });
+  return pref.toUpperCase() + '-' + String(max + 1).padStart(ancho, '0');
+}
+function formAlta() {
+  const D = datos();
+  const cats = D.listas['Categorías de productos'];
+  const nueva = () => ({ cat: '', catNueva: '', pref: '', codigo: '', codigoManual: false, linea: '', aroma: '', pres: '', cant: '', cu: '', precio: '' });
+  const lineas = [nueva()];
+  let cab = { fecha: hoy(), proveedor: '', factura: '', medio: 'Efectivo', estado: 'Pagado' };
+  const codigosDe = i => lineas.filter((l, j) => j !== i).map(l => l.codigo);
+  const sugerir = i => { const l = lineas[i]; if (l.codigoManual) return;
+    const pref = l.cat === '__nuevo__' ? ((l.pref || '').replace(/[^A-Za-z]/g, '').toUpperCase() || prefijoNombre(l.catNueva)) : prefijoDe(l.cat);
+    l.codigo = pref ? siguienteCodigo(pref, codigosDe(i)) : ''; };
+  const opcionesLinea = cat => [...new Set(D.productos.filter(p => !cat || p.categoria === cat).map(p => p.linea))].sort();
+  const opcionesPres = [...new Set(D.productos.map(p => p.presentacion).filter(Boolean))].sort();
+  hoja({ titulo: 'Alta de productos nuevos', cuerpo: () => `
+    <p class="small muted" style="margin-top:0">Para productos que todavía no existen. Se crean y se registra su compra en un solo paso.</p>
+    <div class="grid2"><div class="field"><label>Fecha</label><input type="date" id="aF" value="${cab.fecha}"></div>
+      <div class="field"><label>Nº factura / remito</label><input id="aN" value="${esc(cab.factura)}"></div></div>
+    <div class="field"><label>Proveedor</label><input id="aP" list="aPl" value="${esc(cab.proveedor)}" placeholder="Elegí o escribí uno nuevo" autocomplete="off">
+      <datalist id="aPl">${D.proveedores.map(p => `<option value="${esc(p.nombre)}">`).join('')}</datalist></div>
+    <datalist id="aPres">${opcionesPres.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+    <div id="aL">${lineas.map((l, i) => `<div class="altalinea">
+      <div class="hd"><b>Producto ${i + 1}</b>${lineas.length > 1 ? `<button class="iconbtn" data-del="${i}" aria-label="Quitar">${IC.x}</button>` : ''}</div>
+      <div class="field"><label>Tipo de producto</label><select data-cat="${i}"><option value="">Elegí…</option>${cats.map(c => `<option ${c === l.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__nuevo__" ${l.cat === '__nuevo__' ? 'selected' : ''}>＋ Nuevo tipo…</option></select></div>
+      ${l.cat === '__nuevo__' ? `<div class="grid2"><div class="field"><label>Nombre del tipo</label><input data-catn="${i}" value="${esc(l.catNueva)}" placeholder="Ej. Cascadas"></div>
+        <div class="field"><label>Prefijo del código</label><input data-pref="${i}" value="${esc(l.pref)}" maxlength="4" placeholder="Ej. CAS" style="text-transform:uppercase"></div></div>` : ''}
+      <div class="field"><label>Código</label><input data-cod="${i}" value="${esc(l.codigo)}" style="text-transform:uppercase;font-weight:700" placeholder="Se sugiere al elegir el tipo">
+        <div class="codsug">${l.codigo && !l.codigoManual ? 'Sugerido: el siguiente libre de esa familia' : l.codigoManual ? 'Código escrito a mano' : ''}</div></div>
+      <div class="field"><label>Producto / línea</label><input data-lin="${i}" list="aLin${i}" value="${esc(l.linea)}" placeholder="Ej. Sahumerio Tibetano" autocomplete="off">
+        <datalist id="aLin${i}">${opcionesLinea(l.cat === '__nuevo__' ? '' : l.cat).map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+      <div class="grid2"><div class="field"><label>Aroma / variante</label><input data-aro="${i}" value="${esc(l.aroma)}" placeholder="Ej. Lavanda"></div>
+        <div class="field"><label>Presentación</label><input data-pres="${i}" list="aPres" value="${esc(l.pres)}" placeholder="Ej. Botella 200ml" autocomplete="off"></div></div>
+      <div class="grid2"><div class="field"><label>Cantidad</label><input inputmode="numeric" data-q="${i}" value="${esc(l.cant)}"></div>
+        <div class="field"><label>Costo unitario</label><input inputmode="numeric" data-cu="${i}" value="${esc(l.cu)}"></div></div>
+      <div class="field" style="margin-bottom:0"><label>Precio de venta</label><input inputmode="numeric" data-pv="${i}" value="${esc(l.precio)}"></div>
+    </div>`).join('')}</div>
+    <button class="btn ghost block" id="aAdd">${IC.plus} Otro producto nuevo</button>
+    <div class="grid2"><div class="field"><label>Medio de pago</label><select id="aM">${D.listas['Medios de pago'].map(m => `<option ${m === cab.medio ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div>
+      <div class="field"><label>Estado</label><select id="aE">${D.listas['Estado de pago (compras)'].map(m => `<option ${m === cab.estado ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div></div>
+    <div class="total"><span class="muted">Total de la compra</span><b id="aT">${gs(lineas.reduce((a, l) => a + num(l.cant) * num(l.cu), 0))}</b></div>`,
+    pie: `<button class="btn soft" data-cerrar>Cancelar</button><button class="btn primary" style="flex:1" id="aOk">Dar de alta</button>`,
+    alAbrir(h) {
+      const leer = () => {
+        cab = { fecha: $('#aF', h).value, proveedor: trim($('#aP', h).value), factura: $('#aN', h).value, medio: $('#aM', h).value, estado: $('#aE', h).value };
+        const v = (attr, i) => { const el = h.querySelector(`[${attr}="${i}"]`); return el ? el.value : undefined; };
+        lineas.forEach((l, i) => { l.catNueva = v('data-catn', i) ?? l.catNueva; l.pref = (v('data-pref', i) ?? l.pref).toUpperCase(); l.linea = v('data-lin', i) ?? l.linea;
+          l.aroma = v('data-aro', i) ?? l.aroma; l.pres = v('data-pres', i) ?? l.pres; l.cant = v('data-q', i) ?? l.cant; l.cu = v('data-cu', i) ?? l.cu; l.precio = v('data-pv', i) ?? l.precio; });
+      };
+      const repintar = () => { const y = h.querySelector('.bd').scrollTop; $('.bd', h).innerHTML = this.cuerpo(); h.querySelector('.bd').scrollTop = y; enlazar(); };
+      const enlazar = () => {
+        $('.bd', h).oninput = e => { const t = e.target; leer();
+          if (t.dataset.cod !== undefined) { const i = +t.dataset.cod; lineas[i].codigo = t.value.toUpperCase().trim(); lineas[i].codigoManual = !!t.value; }
+          if (t.dataset.pref !== undefined || t.dataset.catn !== undefined) { const i = +(t.dataset.pref ?? t.dataset.catn); sugerir(i); const c = h.querySelector(`[data-cod="${i}"]`); if (c) c.value = lineas[i].codigo; }
+          if (t.dataset.lin !== undefined) { const i = +t.dataset.lin, l = lineas[i]; const ej = D.productos.filter(p => p.linea === trim(t.value));
+            if (ej.length) { const ult = ej[ej.length - 1];
+              if (!l.pres) { l.pres = ult.presentacion; const x = h.querySelector(`[data-pres="${i}"]`); if (x) x.value = l.pres; }
+              if (!l.precio) { l.precio = ult.precio || ''; const x = h.querySelector(`[data-pv="${i}"]`); if (x) x.value = l.precio; } } }
+          $('#aT', h).textContent = gs(lineas.reduce((a, l) => a + num(l.cant) * num(l.cu), 0)); };
+        h.querySelectorAll('[data-cat]').forEach(sel => sel.onchange = () => { leer(); const i = +sel.dataset.cat; lineas[i].cat = sel.value; lineas[i].codigoManual = false; sugerir(i); repintar(); });
+        h.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { leer(); lineas.splice(+b.dataset.del, 1); lineas.forEach((l, i) => sugerir(i)); repintar(); });
+        $('#aAdd', h).onclick = () => { leer(); const ant = lineas[lineas.length - 1], n = nueva();
+          if (ant && ant.cat) { n.cat = ant.cat; n.catNueva = ant.catNueva; n.pref = ant.pref; n.linea = ant.linea; n.pres = ant.pres; n.cu = ant.cu; n.precio = ant.precio; }
+          lineas.push(n); sugerir(lineas.length - 1); repintar(); };
+      };
+      this.cuerpo = this.cuerpo.bind(this); enlazar();
+      $('#aOk', h).onclick = () => { leer();
+        const usadas = lineas.filter(l => l.cat || l.linea || l.aroma || l.cant);
+        if (!usadas.length) return toast('Completá al menos un producto.');
+        const vistos = new Set();
+        for (const [i, l] of usadas.entries()) {
+          const n = 'Producto ' + (lineas.indexOf(l) + 1) + ': ';
+          if (!l.cat) return toast(n + 'elegí el tipo de producto.');
+          if (l.cat === '__nuevo__' && !trim(l.catNueva)) return toast(n + 'escribí el nombre del tipo nuevo.');
+          if (!/^[A-Z]+-\d+$/i.test(l.codigo)) return toast(n + 'el código debe ser como SAH-54.');
+          const cod = l.codigo.toUpperCase();
+          if (D.prod[cod] || vistos.has(cod)) return toast(n + 'el código ' + cod + ' ya existe.');
+          vistos.add(cod);
+          if (!trim(l.linea)) return toast(n + 'escribí el producto / línea.');
+          if (!(num(l.cant) > 0)) return toast(n + 'poné la cantidad comprada.');
+          if (!(num(l.cu) > 0)) return toast(n + 'poné el costo unitario.');
+        }
+        if (!cab.proveedor) return toast('Elegí o escribí el proveedor.');
+        if (!D.proveedores.some(p => norm(p.nombre) === norm(cab.proveedor))) encolar({ tipo: 'guardar', hoja: 'proveedores', fila: null, datos: { 'Nombre / Razón social': cab.proveedor } });
+        else cab.proveedor = D.proveedores.find(p => norm(p.nombre) === norm(cab.proveedor)).nombre;
+        usadas.forEach(l => {
+          const cat = l.cat === '__nuevo__' ? trim(l.catNueva) : l.cat, cod = l.codigo.toUpperCase();
+          encolar({ tipo: 'guardar', hoja: 'productos', fila: null, datos: { 'Código': cod, 'Categoría': cat, 'Producto': trim(l.linea), 'Aroma / variante': trim(l.aroma),
+            'Presentación': trim(l.pres), 'Proveedor principal': cab.proveedor, 'Costo de referencia (Gs.)': num(l.cu), 'Precio de venta (Gs.)': num(l.precio) || '', 'Stock inicial': 0 } });
+          encolar({ tipo: 'guardar', hoja: 'compras', fila: null, datos: { 'Fecha': cab.fecha, 'Nº factura / remito': cab.factura, 'Proveedor': cab.proveedor, 'Código producto': cod,
+            'Cantidad': num(l.cant), 'Costo unitario (Gs.)': num(l.cu), 'Medio de pago': cab.medio, 'Estado de pago': cab.estado, 'Observaciones': 'Alta de producto' } });
+        });
+        cerrarHoja(); toast(usadas.length === 1 ? 'Producto dado de alta · stock cargado' : usadas.length + ' productos dados de alta · stock cargado'); render(); };
     } });
 }
 function formBaja(codigo) {
